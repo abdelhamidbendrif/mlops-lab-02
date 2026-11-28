@@ -1,5 +1,5 @@
 from __future__ import annotations
-
+from pydantic import BaseModel, Field, field_validator
 
 """
 API FastAPI de prédiction de churn pour le lab MLOps.
@@ -84,7 +84,13 @@ class PredictRequest(BaseModel):
     plan_type: str
     region: str
     request_id: Optional[str] = None
-
+    @field_validator("plan_type", "region")
+    @classmethod
+    def reject_blank_values(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("La valeur ne doit pas etre vide.")
+        return value
 
 
 # ---------------------------------------------------------------------------
