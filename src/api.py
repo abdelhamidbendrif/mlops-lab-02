@@ -25,7 +25,7 @@ import json
 import time
 from pathlib import Path
 from typing import Any, Optional
-
+from uuid import uuid4
 
 import joblib
 import pandas as pd
@@ -261,6 +261,7 @@ def predict(req: PredictRequest) -> dict[str, Any]:
         - 500 si le modèle ne peut pas être chargé,
         - 400 si une erreur survient lors de la prédiction.
     """
+    
     try:
         model_name, model = load_model_if_needed()
     except Exception as exc:
@@ -291,9 +292,9 @@ def predict(req: PredictRequest) -> dict[str, Any]:
         ) from exc
     latency_ms = (time.perf_counter() - start) * 1000.0
 
-
+    request_id = (req.request_id or "").strip() or str(uuid4())
     out: dict[str, Any] = {
-        "request_id": req.request_id,
+        "request_id": request_id,
         "model_version": model_name,
         "prediction": pred,
         "probability": round(proba, 6),
