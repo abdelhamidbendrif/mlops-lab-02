@@ -4,7 +4,7 @@ from typing import Final
 
 import numpy as np
 import pandas as pd
-
+#cristiano ronaldo
 
 """
 Module de génération d'un dataset synthétique de churn client.
