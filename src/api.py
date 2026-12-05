@@ -22,6 +22,7 @@ d’inférence léger.
 
 
 import json
+import math
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -42,6 +43,7 @@ ROOT: Path = Path(__file__).resolve().parents[1]
 MODELS_DIR: Path = ROOT / "models"
 REGISTRY_DIR: Path = ROOT / "registry"
 CURRENT_MODEL_PATH: Path = REGISTRY_DIR / "current_model.txt"
+CURRENT_MODEL_METADATA_PATH: Path = REGISTRY_DIR / "current_model.json"
 LOG_PATH: Path = ROOT / "logs" / "predictions.log"
 
 
@@ -98,7 +100,11 @@ class PredictRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-_model_cache: dict[str, Any] = {"name": None, "model": None}
+_model_cache: dict[str, Any] = {
+    "name": None,
+    "model": None,
+    "threshold": None,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -140,7 +146,7 @@ def get_current_model_name() -> str:
 
 
 
-def load_model_if_needed() -> tuple[str, Any]:
+def load_model_if_needed() -> tuple[str, Any, float]:
     """
     Charge le modèle courant en mémoire si nécessaire.
 
@@ -161,11 +167,36 @@ def load_model_if_needed() -> tuple[str, Any]:
         Si le modèle indiqué dans le registry n'existe pas sur disque.
     """
     name = get_current_model_name()
+    if Path(name).name != name:
+        raise ValueError("Le nom du modèle courant doit être un nom de fichier.")
 
+    if not CURRENT_MODEL_METADATA_PATH.exists():
+        raise FileNotFoundError(
+            "Métadonnées du modèle courant introuvables dans le registre."
+        )
+    metadata = json.loads(
+        CURRENT_MODEL_METADATA_PATH.read_text(encoding="utf-8")
+    )
+    if metadata.get("model_file") != name:
+        raise ValueError(
+            "Le modèle courant ne correspond pas aux métadonnées du registre."
+        )
+    threshold = metadata.get("threshold")
+    if (
+        isinstance(threshold, bool)
+        or not isinstance(threshold, (int, float))
+        or not math.isfinite(threshold)
+        or not 0 <= threshold <= 1
+    ):
+        raise ValueError("Seuil de décision absent ou invalide dans le registre.")
 
-    # Si le modèle courant est déjà en cache, on le réutilise.
-    if _model_cache["name"] == name and _model_cache["model"] is not None:
-        return name, _model_cache["model"]
+    # Seuil et modèle doivent toujours correspondre à la version activée.
+    if (
+        _model_cache["name"] == name
+        and _model_cache["threshold"] == threshold
+        and _model_cache["model"] is not None
+    ):
+        return name, _model_cache["model"], float(threshold)
 
 
     # Sinon, chargement depuis le disque
@@ -177,9 +208,10 @@ def load_model_if_needed() -> tuple[str, Any]:
     model = joblib.load(path)
     _model_cache["name"] = name
     _model_cache["model"] = model
+    _model_cache["threshold"] = threshold
 
 
-    return name, model
+    return name, model, float(threshold)
 
 
 
@@ -269,7 +301,7 @@ def predict(req: PredictRequest) -> dict[str, Any]:
     """
     
     try:
-        model_name, model = load_model_if_needed()
+        model_name, model, threshold = load_model_if_needed()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -290,7 +322,7 @@ def predict(req: PredictRequest) -> dict[str, Any]:
     start = time.perf_counter()
     try:
         proba = float(model.predict_proba(X_df)[0][1])
-        pred = int(proba >= 0.5)  # seuil fixe 0.5 (peut être tuné)
+        pred = int(proba >= threshold)
     except Exception as exc:
         raise HTTPException(
             status_code=400,
@@ -304,6 +336,7 @@ def predict(req: PredictRequest) -> dict[str, Any]:
         "model_version": model_name,
         "prediction": pred,
         "probability": round(proba, 6),
+        "threshold": threshold,
         "latency_ms": round(latency_ms, 3),
         "features": features,
         "ts": int(time.time()),
